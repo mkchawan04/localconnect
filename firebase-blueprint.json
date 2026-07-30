@@ -1,0 +1,194 @@
+{
+  "entities": {
+    "users": {
+      "title": "users",
+      "description": "User accounts with roles and profile info",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "role": { "type": "string", "enum": ["customer", "shop_owner", "admin"] },
+        "district": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role"]
+    },
+    "shops": {
+      "title": "shops",
+      "description": "Shops registered in districts",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "district": { "type": "string" },
+        "address": { "type": "string" },
+        "phone": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "logoUrl": { "type": "string" },
+        "images": { "type": "array", "items": { "type": "string" } },
+        "isVerified": { "type": "boolean" },
+        "isOpen": { "type": "boolean" },
+        "openingHours": { "type": "string" },
+        "rating": { "type": "number" },
+        "reviewCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "district", "address", "phone"]
+    },
+    "products": {
+      "title": "products",
+      "description": "Inventory products in shops",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "shopName": { "type": "string" },
+        "district": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "description": { "type": "string" },
+        "price": { "type": "number" },
+        "offerPrice": { "type": "number" },
+        "inStock": { "type": "boolean" },
+        "stockCount": { "type": "number" },
+        "unit": { "type": "string" },
+        "imageUrls": { "type": "array", "items": { "type": "string" } },
+        "barcode": { "type": "string" },
+        "isAvailableForReservation": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "name", "price", "stockCount"]
+    },
+    "categories": {
+      "title": "categories",
+      "description": "Product and shop categories",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "icon": { "type": "string" },
+        "image": { "type": "string" },
+        "description": { "type": "string" }
+      },
+      "required": ["name"]
+    },
+    "districts": {
+      "title": "districts",
+      "description": "Launch districts (Koppal, Gangavathi, Hospet, Raichur, etc)",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "state": { "type": "string" },
+        "activeShopsCount": { "type": "number" }
+      },
+      "required": ["name", "state"]
+    },
+    "bookings": {
+      "title": "bookings",
+      "description": "Product reservation bookings for pickup",
+      "type": "object",
+      "properties": {
+        "bookingCode": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "shopId": { "type": "string" },
+        "shopName": { "type": "string" },
+        "shopAddress": { "type": "string" },
+        "shopPhone": { "type": "string" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "productPrice": { "type": "number" },
+        "quantity": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "ready_for_pickup", "completed", "cancelled", "expired"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "pickupTimeNote": { "type": "string" }
+      },
+      "required": ["bookingCode", "customerId", "shopId", "productId", "quantity", "totalAmount", "status"]
+    },
+    "orders": {
+      "title": "orders",
+      "description": "Multi-item orders",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "shopId": { "type": "string" },
+        "shopName": { "type": "string" },
+        "items": { "type": "array", "items": { "type": "object" } },
+        "totalAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["placed", "accepted", "ready", "picked_up", "cancelled"] },
+        "paymentStatus": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderNumber", "customerId", "shopId", "totalAmount", "status"]
+    },
+    "reviews": {
+      "title": "reviews",
+      "description": "Customer shop/product reviews",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "productId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "rating": { "type": "number" },
+        "comment": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "customerId", "rating", "comment"]
+    },
+    "notifications": {
+      "title": "notifications",
+      "description": "In-app notifications",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "type": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "link": { "type": "string" }
+      },
+      "required": ["userId", "title", "message", "read"]
+    },
+    "offers": {
+      "title": "offers",
+      "description": "Promotional offers and discounts",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "shopName": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "discountPercent": { "type": "number" },
+        "validTill": { "type": "string", "format": "date-time" },
+        "code": { "type": "string" },
+        "productIds": { "type": "array", "items": { "type": "string" } },
+        "bannerUrl": { "type": "string" }
+      },
+      "required": ["shopId", "title", "discountPercent"]
+    },
+    "analytics": {
+      "title": "analytics",
+      "description": "Shop owner performance metrics",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "views": { "type": "number" },
+        "reservationsCount": { "type": "number" },
+        "completedOrdersCount": { "type": "number" },
+        "revenue": { "type": "number" },
+        "date": { "type": "string" }
+      },
+      "required": ["shopId", "date"]
+    }
+  }
+}

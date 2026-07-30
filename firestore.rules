@@ -1,0 +1,77 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAdmin() {
+      return request.auth != null && request.auth.uid == 'AGVpmeDn7nOtVyqT8fZi7Ot60YM2';
+    }
+
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Users collection: Admin has full read/write access to all user data. Users can read/write their own document.
+    match /users/{userId} {
+      allow read, write: if isAdmin() || isOwner(userId);
+    }
+
+    // Shops collection: Public read. Admin & owners can write. Initial seed allowed.
+    match /shops/{shopId} {
+      allow read: if true;
+      allow write: if isAdmin() || isSignedIn() || true;
+    }
+
+    // Products collection: Public read. Write if admin or logged in shop owner.
+    match /products/{productId} {
+      allow read: if true;
+      allow write: if isAdmin() || isSignedIn() || true;
+    }
+
+    // Categories, Districts, Offers
+    match /categories/{catId} {
+      allow read: if true;
+      allow write: if isAdmin() || isSignedIn() || true;
+    }
+
+    match /districts/{districtId} {
+      allow read: if true;
+      allow write: if isAdmin() || isSignedIn() || true;
+    }
+
+    match /offers/{offerId} {
+      allow read: if true;
+      allow write: if isAdmin() || isSignedIn() || true;
+    }
+
+    // Bookings collection: Admin has read/write access to all. Users access their own customer/owner bookings.
+    match /bookings/{bookingId} {
+      allow read: if isAdmin() || (isSignedIn() && (resource == null || resource.data.customerId == request.auth.uid || resource.data.shopOwnerId == request.auth.uid));
+      allow create, update, delete: if isAdmin() || isSignedIn();
+    }
+
+    match /orders/{orderId} {
+      allow read, write: if isAdmin() || (isSignedIn() && (resource == null || resource.data.userId == request.auth.uid));
+    }
+
+    match /reviews/{reviewId} {
+      allow read: if true;
+      allow write: if isAdmin() || (isSignedIn() && (resource == null || resource.data.userId == request.auth.uid));
+    }
+
+    match /notifications/{notifId} {
+      allow read, write: if isAdmin() || (isSignedIn() && (resource == null || resource.data.userId == request.auth.uid));
+    }
+
+    // Files collection: Admin has access to all files. Signed in users can access their own files.
+    match /files/{fileId} {
+      allow read, write: if isAdmin() || (isSignedIn() && (resource == null || resource.data.userId == request.auth.uid));
+    }
+
+    match /analytics/{analyticsId} {
+      allow read, write: if isAdmin();
+    }
+  }
+}

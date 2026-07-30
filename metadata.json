@@ -1,0 +1,6 @@
+{
+  "name": "Local Connect",
+  "description": "Local product discovery, live stock verification, and shop reservation platform.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
