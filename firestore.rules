@@ -1,73 +1,116 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    // Keep this legacy bootstrap UID until a trusted Admin SDK migration assigns custom claims.
     function isAdmin() {
-      return request.auth != null && request.auth.uid == 'AGVpmeDn7nOtVyqT8fZi7Ot60YM2';
+      return signedIn() && (
+        request.auth.token.admin == true ||
+        request.auth.uid == 'AGVpmeDn7nOtVyqT8fZi7Ot60YM2'
+      );
+    }
+    function isSelf(uid) { return signedIn() && request.auth.uid == uid; }
+    function isShopOwner() {
+      return signedIn() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'shop_owner';
+    }
+    function ownsShop(shopId) {
+      return signedIn() &&
+        get(/databases/$(database)/documents/shops/$(shopId)).data.ownerId == request.auth.uid;
     }
 
-    function isOwner(userId) {
-      return request.auth != null && request.auth.uid == userId;
+    match /users/{uid} {
+      allow read: if isAdmin() || isSelf(uid);
+      allow create: if isAdmin() ||
+        (isSelf(uid) && request.resource.data.uid == uid &&
+         request.resource.data.role == 'customer');
+      // Profile owners may edit profile fields, never role, ownership, or verification claims.
+      allow update: if isAdmin() ||
+        (isSelf(uid) &&
+         request.resource.data.diff(resource.data).affectedKeys()
+           .hasOnly(['name', 'phone', 'district', 'photoURL', 'lastLoginAt']));
+      allow delete: if isAdmin();
     }
 
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    // Users collection: Admin has full read/write access to all user data. Users can read/write their own document.
-    match /users/{userId} {
-      allow read, write: if isAdmin() || isOwner(userId);
-    }
-
-    // Shops collection: Public read. Admin & owners can write. Initial seed allowed.
     match /shops/{shopId} {
       allow read: if true;
-      allow write: if isAdmin() || isSignedIn() || true;
+      allow create: if isAdmin() ||
+        (isShopOwner() && request.resource.data.ownerId == request.auth.uid &&
+         request.resource.data.isVerified == false);
+      allow update: if isAdmin() ||
+        (ownsShop(shopId) &&
+         request.resource.data.ownerId == resource.data.ownerId &&
+         request.resource.data.isVerified == resource.data.isVerified);
+      allow delete: if isAdmin();
     }
 
-    // Products collection: Public read. Write if admin or logged in shop owner.
     match /products/{productId} {
       allow read: if true;
-      allow write: if isAdmin() || isSignedIn() || true;
+      allow create: if isAdmin() || (isShopOwner() && ownsShop(request.resource.data.shopId));
+      allow update: if isAdmin() ||
+        (ownsShop(resource.data.shopId) &&
+         request.resource.data.shopId == resource.data.shopId);
+      allow delete: if isAdmin() || ownsShop(resource.data.shopId);
     }
 
-    // Categories, Districts, Offers
-    match /categories/{catId} {
+    match /categories/{id} {
       allow read: if true;
-      allow write: if isAdmin() || isSignedIn() || true;
+      allow write: if isAdmin();
     }
-
-    match /districts/{districtId} {
+    match /districts/{id} {
       allow read: if true;
-      allow write: if isAdmin() || isSignedIn() || true;
+      allow write: if isAdmin();
     }
-
-    match /offers/{offerId} {
+    match /offers/{id} {
       allow read: if true;
-      allow write: if isAdmin() || isSignedIn() || true;
+      allow write: if isAdmin();
     }
 
-    // Bookings collection: Admin has read/write access to all. Users access their own customer/owner bookings.
     match /bookings/{bookingId} {
-      allow read: if isAdmin() || (isSignedIn() && (resource == null || resource.data.customerId == request.auth.uid || resource.data.shopOwnerId == request.auth.uid));
-      allow create, update, delete: if isAdmin() || isSignedIn();
+      allow read: if isAdmin() || (signedIn() &&
+        (resource.data.customerId == request.auth.uid ||
+         resource.data.shopOwnerId == request.auth.uid));
+      allow create: if signedIn() &&
+        request.resource.data.customerId == request.auth.uid;
+      allow update: if isAdmin() ||
+        (signedIn() && resource.data.shopOwnerId == request.auth.uid &&
+         request.resource.data.customerId == resource.data.customerId &&
+         request.resource.data.shopOwnerId == resource.data.shopOwnerId);
+      allow delete: if isAdmin();
     }
 
     match /orders/{orderId} {
-      allow read, write: if isAdmin() || (isSignedIn() && (resource == null || resource.data.userId == request.auth.uid));
+      allow read: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin() ||
+        (signedIn() && resource.data.userId == request.auth.uid &&
+         request.resource.data.userId == resource.data.userId);
     }
 
     match /reviews/{reviewId} {
       allow read: if true;
-      allow write: if isAdmin() || (isSignedIn() && (resource == null || resource.data.userId == request.auth.uid));
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin() ||
+        (signedIn() && resource.data.userId == request.auth.uid &&
+         request.resource.data.userId == resource.data.userId);
     }
 
-    match /notifications/{notifId} {
-      allow read, write: if isAdmin() || (isSignedIn() && (resource == null || resource.data.userId == request.auth.uid));
+    match /notifications/{notificationId} {
+      allow read, delete: if isAdmin() ||
+        (signedIn() && resource.data.userId == request.auth.uid);
+      allow update: if isAdmin() ||
+        (signedIn() && resource.data.userId == request.auth.uid &&
+         request.resource.data.userId == resource.data.userId);
+      allow create: if isAdmin();
     }
 
-    // Files collection: Admin has access to all files. Signed in users can access their own files.
     match /files/{fileId} {
-      allow read, write: if isAdmin() || (isSignedIn() && (resource == null || resource.data.userId == request.auth.uid));
+      allow read, delete: if isAdmin() ||
+        (signedIn() && resource.data.userId == request.auth.uid);
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow update: if isAdmin() ||
+        (signedIn() && resource.data.userId == request.auth.uid &&
+         request.resource.data.userId == resource.data.userId);
     }
 
     match /analytics/{analyticsId} {

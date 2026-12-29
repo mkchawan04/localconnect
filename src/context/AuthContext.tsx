@@ -1,24 +1,27 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { 
-  onAuthStateChanged, 
-  signInWithEmailAndPassword, 
-  createUserWithEmailAndPassword, 
-  signOut, 
-  signInWithPopup, 
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signOut,
+  signInWithPopup,
   sendPasswordResetEmail,
   sendEmailVerification as firebaseSendEmailVerification,
-  User as FirebaseUser 
+  User as FirebaseUser
 } from 'firebase/auth';
-import { doc, getDoc, setDoc, updateDoc, collection, query, where, getDocs } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { auth, googleProvider, db } from '../lib/firebase';
 import { UserProfile, UserRole } from '../types';
+
+const LEGACY_ADMIN_UID = 'AGVpmeDn7nOtVyqT8fZi7Ot60YM2';
+const INACTIVITY_LIMIT_MS = 30 * 60 * 1000;
 
 interface AuthContextType {
   currentUser: FirebaseUser | null;
   userProfile: UserProfile | null;
   loading: boolean;
-  loginWithEmail: (e: string, p: string) => Promise<void>;
-  signupWithEmail: (e: string, p: string, name: string, role: UserRole, district: string, phone?: string) => Promise<void>;
+  loginWithEmail: (email: string, password: string) => Promise<void>;
+  signupWithEmail: (email: string, password: string, name: string, role: UserRole, district: string, phone?: string) => Promise<void>;
   loginWithGoogle: (role?: UserRole, district?: string) => Promise<void>;
   demoLoginAs: (role: UserRole, email?: string) => Promise<void>;
   loginWithTruecaller: (name: string, phone: string, role: UserRole, district: string) => Promise<void>;
@@ -38,299 +41,128 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Session activity tracker
   useEffect(() => {
-    let activityTimer: NodeJS.Timeout;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const resetTimer = () => {
-      clearTimeout(activityTimer);
-      // Auto logout after 30 minutes of inactivity
-      activityTimer = setTimeout(() => {
-        if (auth.currentUser) {
-          console.warn('Session timed out due to 30-min inactivity');
-        }
-      }, 30 * 60 * 1000);
+      if (timer) clearTimeout(timer);
+      if (auth.currentUser) {
+        timer = setTimeout(() => {
+          void signOut(auth);
+        }, INACTIVITY_LIMIT_MS);
+      }
     };
-
-    window.addEventListener('mousemove', resetTimer);
-    window.addEventListener('keydown', resetTimer);
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart'];
+    events.forEach(event => window.addEventListener(event, resetTimer, { passive: true }));
     resetTimer();
-
     return () => {
-      clearTimeout(activityTimer);
-      window.removeEventListener('mousemove', resetTimer);
-      window.removeEventListener('keydown', resetTimer);
+      if (timer) clearTimeout(timer);
+      events.forEach(event => window.removeEventListener(event, resetTimer));
     };
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, async user => {
+      if (!active) return;
       setCurrentUser(user);
-      if (user) {
-        try {
-          const userDocRef = doc(db, 'users', user.uid);
-          const docSnap = await getDoc(userDocRef);
-          
-          if (docSnap.exists()) {
-            const profile = docSnap.data() as UserProfile;
-            if (user.uid === 'AGVpmeDn7nOtVyqT8fZi7Ot60YM2' && profile.role !== 'admin') {
-              profile.role = 'admin';
-              await updateDoc(userDocRef, { role: 'admin' });
-            }
-            // Update last login timestamp and active session
-            await updateDoc(userDocRef, {
-              lastLoginAt: new Date().toISOString(),
-              emailVerified: user.emailVerified
-            });
-            setUserProfile({ ...profile, lastLoginAt: new Date().toISOString(), emailVerified: user.emailVerified });
+      setUserProfile(null);
+      try {
+        if (user) {
+          const userRef = doc(db, 'users', user.uid);
+          const snapshot = await getDoc(userRef);
+          const now = new Date().toISOString();
+          if (snapshot.exists()) {
+            const stored = snapshot.data() as UserProfile;
+            const profile = { ...stored, emailVerified: user.emailVerified, lastLoginAt: now };
+            if (active) setUserProfile(profile);
+            await updateDoc(userRef, { lastLoginAt: now });
           } else {
-            // Default profile if doc missing
-            const isAdminUid = user.uid === 'AGVpmeDn7nOtVyqT8fZi7Ot60YM2';
-            const newProfile: UserProfile = {
+            const isLegacyAdmin = user.uid === LEGACY_ADMIN_UID;
+            const profile: UserProfile = {
               uid: user.uid,
-              email: user.email || 'user@localconnect.in',
-              name: user.displayName || (isAdminUid ? 'District Administrator' : 'Local Connect User'),
-              role: isAdminUid ? 'admin' : 'customer',
+              email: user.email || '',
+              name: user.displayName || (isLegacyAdmin ? 'District Administrator' : 'Local Connect User'),
+              role: isLegacyAdmin ? 'admin' : 'customer',
               district: 'Koppal',
-              createdAt: new Date().toISOString(),
+              createdAt: now,
+              lastLoginAt: now,
               emailVerified: user.emailVerified,
-              lastLoginAt: new Date().toISOString()
+              ...(user.photoURL ? { photoURL: user.photoURL } : {})
             };
-            if (user.photoURL) {
-              newProfile.photoURL = user.photoURL;
-            }
-            await setDoc(userDocRef, newProfile);
-            setUserProfile(newProfile);
+            await setDoc(userRef, profile);
+            if (active) setUserProfile(profile);
           }
-        } catch (err) {
-          console.error('Error fetching user profile from Firestore:', err);
         }
-      } else {
-        setUserProfile(null);
+      } catch (error) {
+        console.error('Unable to load the LocalConnect account profile.', error);
+      } finally {
+        if (active) setLoading(false);
       }
-      setLoading(false);
     });
-
-    return () => unsubscribe();
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
-  const checkDuplicateAccount = async (email: string, phone?: string): Promise<boolean> => {
-    try {
-      const usersRef = collection(db, 'users');
-      const qEmail = query(usersRef, where('email', '==', email));
-      const snapEmail = await getDocs(qEmail);
-      if (!snapEmail.empty) return true;
-
-      if (phone) {
-        const qPhone = query(usersRef, where('phone', '==', phone));
-        const snapPhone = await getDocs(qPhone);
-        if (!snapPhone.empty) return true;
-      }
-    } catch (e) {
-      console.warn('Duplicate check error:', e);
-    }
-    return false;
-  };
-
-  const loginWithEmail = async (email: string, pass: string) => {
-    await signInWithEmailAndPassword(auth, email, pass);
+  const loginWithEmail = async (email: string, password: string) => {
+    await signInWithEmailAndPassword(auth, email.trim(), password);
   };
 
   const signupWithEmail = async (
-    email: string, 
-    pass: string, 
-    name: string, 
-    role: UserRole, 
-    district: string,
-    phone?: string
+    email: string, password: string, name: string, _requestedRole: UserRole,
+    district: string, phone?: string
   ) => {
-    const exists = await checkDuplicateAccount(email, phone);
-    if (exists) {
-      throw new Error('An account with this email or phone number already exists. Please sign in instead.');
-    }
-
-    const cred = await createUserWithEmailAndPassword(auth, email, pass);
-    
-    // Trigger verification email
-    try {
-      await firebaseSendEmailVerification(cred.user);
-    } catch (e) {
-      console.warn('Could not send email verification instantly:', e);
-    }
-
-    const newProfile: UserProfile = {
-      uid: cred.user.uid,
-      email,
-      name,
-      role,
+    const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    const now = new Date().toISOString();
+    const profile: UserProfile = {
+      uid: credential.user.uid,
+      email: credential.user.email || email.trim(),
+      name: name.trim(),
+      // New accounts are customers. Shop-owner access must be approved by a trusted admin.
+      role: 'customer',
       district,
       phone: phone || '',
-      createdAt: new Date().toISOString(),
-      emailVerified: cred.user.emailVerified,
-      lastLoginAt: new Date().toISOString()
+      createdAt: now,
+      lastLoginAt: now,
+      emailVerified: credential.user.emailVerified
     };
-    await setDoc(doc(db, 'users', cred.user.uid), newProfile);
-    setUserProfile(newProfile);
+    await setDoc(doc(db, 'users', credential.user.uid), profile);
+    setUserProfile(profile);
+    await firebaseSendEmailVerification(credential.user);
   };
 
-  const loginWithTruecaller = async (name: string, phone: string, role: UserRole, district: string) => {
-    const trueEmail = `truecaller_${phone.replace(/\D/g, '')}@localconnect.in`;
-    try {
-      await signInWithEmailAndPassword(auth, trueEmail, 'TrueCallerPass123!');
-    } catch (err: any) {
-      if (err.code === 'auth/user-not-found' || err.code === 'auth/invalid-credential') {
-        try {
-          const cred = await createUserWithEmailAndPassword(auth, trueEmail, 'TrueCallerPass123!');
-          const newProfile: UserProfile = {
-            uid: cred.user.uid,
-            email: trueEmail,
-            name,
-            phone,
-            role,
-            district,
-            createdAt: new Date().toISOString(),
-            emailVerified: true
-          };
-          await setDoc(doc(db, 'users', cred.user.uid), newProfile);
-          setUserProfile(newProfile);
-        } catch (innerErr: any) {
-          if (innerErr.code === 'auth/too-many-requests') {
-            const fallbackProfile: UserProfile = {
-              uid: `truecaller-${Date.now()}`,
-              email: trueEmail,
-              name,
-              phone,
-              role,
-              district,
-              createdAt: new Date().toISOString(),
-              emailVerified: true
-            };
-            setUserProfile(fallbackProfile);
-            return;
-          }
-          throw innerErr;
-        }
-      } else if (err.code === 'auth/too-many-requests') {
-        const fallbackProfile: UserProfile = {
-          uid: `truecaller-${Date.now()}`,
-          email: trueEmail,
-          name,
-          phone,
-          role,
-          district,
-          createdAt: new Date().toISOString(),
-          emailVerified: true
-        };
-        setUserProfile(fallbackProfile);
-        return;
-      } else {
-        throw err;
-      }
+  const loginWithGoogle = async (_requestedRole: UserRole = 'customer', district = 'Koppal') => {
+    const result = await signInWithPopup(auth, googleProvider);
+    const user = result.user;
+    const userRef = doc(db, 'users', user.uid);
+    const snapshot = await getDoc(userRef);
+    if (!snapshot.exists()) {
+      const now = new Date().toISOString();
+      const profile: UserProfile = {
+        uid: user.uid,
+        email: user.email || '',
+        name: user.displayName || 'Google User',
+        role: 'customer',
+        district,
+        createdAt: now,
+        lastLoginAt: now,
+        emailVerified: user.emailVerified,
+        ...(user.photoURL ? { photoURL: user.photoURL } : {})
+      };
+      await setDoc(userRef, profile);
+      setUserProfile(profile);
+    } else {
+      setUserProfile({ ...(snapshot.data() as UserProfile), emailVerified: user.emailVerified });
     }
   };
 
   const resetPassword = async (email: string) => {
-    await sendPasswordResetEmail(auth, email);
+    await sendPasswordResetEmail(auth, email.trim());
   };
 
   const resendEmailVerification = async () => {
-    if (auth.currentUser) {
-      await firebaseSendEmailVerification(auth.currentUser);
-    }
-  };
-
-  const loginWithGoogle = async (selectedRole: UserRole = 'customer', selectedDistrict: string = 'Koppal') => {
-    const result = await signInWithPopup(auth, googleProvider);
-    const user = result.user;
-    const userDocRef = doc(db, 'users', user.uid);
-    const docSnap = await getDoc(userDocRef);
-
-    if (!docSnap.exists()) {
-      const newProfile: UserProfile = {
-        uid: user.uid,
-        email: user.email || '',
-        name: user.displayName || 'Google User',
-        role: selectedRole,
-        district: selectedDistrict,
-        createdAt: new Date().toISOString()
-      };
-      if (user.photoURL) {
-        newProfile.photoURL = user.photoURL;
-      }
-      await setDoc(userDocRef, newProfile);
-      setUserProfile(newProfile);
-    } else {
-      setUserProfile(docSnap.data() as UserProfile);
-    }
-  };
-
-  const demoLoginAs = async (role: UserRole, customEmail?: string) => {
-    const demoEmails: Record<UserRole, string> = {
-      customer: 'customer@localconnect.in',
-      shop_owner: 'owner@localconnect.in',
-      admin: 'admin@localconnect.in',
-      staff: 'staff@localconnect.in'
-    };
-    const email = customEmail || demoEmails[role];
-    const password = 'Password123!';
-
-    try {
-      await signInWithEmailAndPassword(auth, email, password);
-    } catch (error: any) {
-      if (error.code === 'auth/user-not-found' || error.code === 'auth/invalid-credential') {
-        try {
-          const cred = await createUserWithEmailAndPassword(auth, email, password);
-          const demoProfile: UserProfile = {
-            uid: cred.user.uid,
-            email,
-            name: role === 'shop_owner' ? 'Ramesh Kumar (Shop Owner)' : role === 'admin' ? 'District Administrator' : 'Anand Sharma (Customer)',
-            role,
-            district: 'Koppal',
-            phone: '+91 98450 12345',
-            createdAt: new Date().toISOString()
-          };
-          if (role === 'shop_owner') {
-            demoProfile.associatedShopId = 'shop-koppal-elec';
-          }
-          await setDoc(doc(db, 'users', cred.user.uid), demoProfile);
-          setUserProfile(demoProfile);
-        } catch (innerErr: any) {
-          if (innerErr.code === 'auth/too-many-requests') {
-            const fallbackProfile: UserProfile = {
-              uid: `demo-${role}-${Date.now()}`,
-              email,
-              name: role === 'shop_owner' ? 'Ramesh Kumar (Shop Owner)' : role === 'admin' ? 'District Administrator' : 'Anand Sharma (Customer)',
-              role,
-              district: 'Koppal',
-              phone: '+91 98450 12345',
-              createdAt: new Date().toISOString()
-            };
-            if (role === 'shop_owner') {
-              fallbackProfile.associatedShopId = 'shop-koppal-elec';
-            }
-            setUserProfile(fallbackProfile);
-            return;
-          }
-          throw innerErr;
-        }
-      } else if (error.code === 'auth/too-many-requests') {
-        const fallbackProfile: UserProfile = {
-          uid: `demo-${role}-${Date.now()}`,
-          email,
-          name: role === 'shop_owner' ? 'Ramesh Kumar (Shop Owner)' : role === 'admin' ? 'District Administrator' : 'Anand Sharma (Customer)',
-          role,
-          district: 'Koppal',
-          phone: '+91 98450 12345',
-          createdAt: new Date().toISOString()
-        };
-        if (role === 'shop_owner') {
-          fallbackProfile.associatedShopId = 'shop-koppal-elec';
-        }
-        setUserProfile(fallbackProfile);
-        return;
-      } else {
-        throw error;
-      }
-    }
+    if (auth.currentUser) await firebaseSendEmailVerification(auth.currentUser);
   };
 
   const logout = async () => {
@@ -338,44 +170,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUserProfile(null);
   };
 
-  const updateRole = async (newRole: UserRole) => {
-    if (!currentUser || !userProfile) return;
-    const updated = { ...userProfile, role: newRole };
-    await updateDoc(doc(db, 'users', currentUser.uid), { role: newRole });
-    setUserProfile(updated);
+  const checkDuplicateAccount = async (_email: string, _phone?: string) => false;
+
+  const demoLoginAs = async (_role: UserRole, _email?: string) => {
+    throw new Error('Demo accounts are disabled. Please use your own account.');
+  };
+
+  const loginWithTruecaller = async (_name: string, _phone: string, _role: UserRole, _district: string) => {
+    throw new Error('Truecaller sign-in is not configured. Use email or Google sign-in.');
+  };
+
+  const updateRole = async (_newRole: UserRole) => {
+    throw new Error('Account roles can only be changed by an authorized administrator.');
   };
 
   const updateDistrict = async (district: string) => {
     if (!currentUser || !userProfile) return;
-    const updated = { ...userProfile, district };
     await updateDoc(doc(db, 'users', currentUser.uid), { district });
-    setUserProfile(updated);
+    setUserProfile({ ...userProfile, district });
   };
 
-  const updateShopId = async (associatedShopId: string) => {
-    if (!currentUser || !userProfile) return;
-    const updated = { ...userProfile, associatedShopId };
-    await updateDoc(doc(db, 'users', currentUser.uid), { associatedShopId });
-    setUserProfile(updated);
+  const updateShopId = async (_shopId: string) => {
+    throw new Error('Shop ownership must be assigned by an authorized administrator.');
   };
 
   return (
     <AuthContext.Provider value={{
-      currentUser,
-      userProfile,
-      loading,
-      loginWithEmail,
-      signupWithEmail,
-      loginWithGoogle,
-      loginWithTruecaller,
-      resetPassword,
-      resendEmailVerification,
-      checkDuplicateAccount,
-      demoLoginAs,
-      logout,
-      updateRole,
-      updateDistrict,
-      updateShopId
+      currentUser, userProfile, loading, loginWithEmail, signupWithEmail,
+      loginWithGoogle, demoLoginAs, loginWithTruecaller, resetPassword,
+      resendEmailVerification, checkDuplicateAccount, logout, updateRole,
+      updateDistrict, updateShopId
     }}>
       {children}
     </AuthContext.Provider>
@@ -384,9 +208,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
 export const useAuth = () => {
   const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
+  if (!context) throw new Error('useAuth must be used within an AuthProvider');
   return context;
 };
-

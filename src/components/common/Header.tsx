@@ -224,7 +224,7 @@ export const Header: React.FC<{ onOpenNotifications: () => void }> = ({ onOpenNo
                 <UserCheck className="w-3.5 h-3.5" />
                 <span>Customer</span>
               </button>
-              <button
+              {(userProfile?.role === 'shop_owner' || userProfile?.role === 'admin') && <button
                 onClick={() => setActiveRoleView('shop_owner')}
                 className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold transition ${
                   activeRoleView === 'shop_owner'
@@ -234,8 +234,8 @@ export const Header: React.FC<{ onOpenNotifications: () => void }> = ({ onOpenNo
               >
                 <Store className="w-3.5 h-3.5" />
                 <span>Shop Owner</span>
-              </button>
-              <button
+              </button>}
+              {userProfile?.role === 'admin' && <button
                 onClick={() => setActiveRoleView('admin')}
                 className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold transition ${
                   activeRoleView === 'admin'
@@ -245,7 +245,7 @@ export const Header: React.FC<{ onOpenNotifications: () => void }> = ({ onOpenNo
               >
                 <Shield className="w-3.5 h-3.5" />
                 <span>Admin</span>
-              </button>
+              </button>}
             </div>
 
             {/* Help & Legal Trigger */}
